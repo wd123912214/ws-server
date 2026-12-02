@@ -5,6 +5,7 @@
 - 单个可执行文件，无数据库、无运行时依赖，网页面板已打包在内
 - 同 UID 已在线时拒绝新连接（僵尸连接例外，见下文）
 - 目标离线立即告知发送方；执行中途断线立即返回，不用等超时
+- 大文件通过 HTTP 流式上传和下载，WebSocket 任务可以携带文件引用
 - 违规 3 次自动拉黑（IP 和 UID 分别计数），黑名单存在 `data/bans.json`
 - 面板 `/panel`：在线执行端、违规记录、黑名单、踢人/拉黑/解封
 
@@ -17,6 +18,7 @@ main.go      启动、信号处理
 config.go    config.json 读取与默认值
 hub.go       UID→连接、任务派发与等待回复
 server.go    WS 接入、HTTP 接口、违规判定
+files.go     文件上传、下载和过期清理
 guard.go     违规计数、黑名单（bans.json）
 panel.go     面板接口；panel.html 面板页面
 sdk/         执行端示例
@@ -102,6 +104,7 @@ proxy_read_timeout 300s;
   "max_task_timeout": 120,
   "heartbeat": 30,
   "max_message_bytes": 65536,
+  "max_file_bytes": 536870912,
   "violation_limit": 3,
   "violation_window": 10,
   "ban_minutes": 0,
@@ -115,10 +118,40 @@ proxy_read_timeout 300s;
 | `trust_proxy` | 从 nginx 传来的头里取真实 IP。服务器直接对外、没有 nginx 时**必须**设为 `false`，否则别人可以伪造 IP |
 | `task_timeout` / `max_task_timeout` | HTTP 等待回复的默认秒数和上限秒数，调用方可以用 `timeout` 参数自行指定 |
 | `heartbeat` | 服务器发 ping 的间隔。超过 2.5 倍间隔没收到执行端任何消息就断开 |
+| `max_file_bytes` | 单个文件上传上限，默认 512 MiB。任务消息大小仍由 `max_message_bytes` 控制 |
 | `violation_limit` / `violation_window` | 在 `violation_window` 分钟内违规达到 `violation_limit` 次就拉黑 |
 | `ban_minutes` | 自动拉黑的时长（分钟），0 表示永久 |
 
 修改配置后需要重启项目才会生效。
+
+## 文件中转
+
+先在 `config.json` 设置非空 `token` 并重启。上传和下载都用 `X-Token` 请求头。公网上使用 HTTPS。
+
+1. 发送端上传文件，`name` 是 URL 编码后的文件名，正文是原始文件字节。
+
+   ```bash
+   curl --fail-with-body -H "X-Token: $WS_TOKEN" \
+     -H 'Content-Type: application/octet-stream' \
+     --data-binary @archive.zip \
+     'https://你的域名/api/v1/files?name=archive.zip'
+   ```
+
+   成功返回 `201 Created`，JSON 中包含 `id`、`name`、`size`（字节数）、`sha256`、`download_path` 和 `expires_at`（UTC）。超出大小限制返回 `413`。未配置 Token 时文件接口返回 `503`。
+
+2. 发送端沿用 `POST /api/v1/task`，把 `download_path`、`name`、`size` 和 `sha256` 放入发给目标 UID 的任务 `data`。执行端用自己的 Token 下载。下载基地址使用执行端配置的 HTTP(S) 服务地址。
+
+   ```bash
+   curl --fail -H "X-Token: $WS_TOKEN" \
+     --output archive.zip.part \
+     "https://你的域名$DOWNLOAD_PATH"
+   ```
+
+   执行端校验大小和 SHA-256 后再保存为正式文件并回传任务结果。下载支持 `HEAD` 和 `Range`，可用 `curl -C -` 从已有的 `.part` 文件继续下载。执行端需要在自己的任务回调中接入下载与校验逻辑。
+
+文件保存在 `data_dir/files`，上传后 24 小时过期，过期后返回 `404`。服务启动时和运行期间每小时清理过期文件。每个服务实例应使用自己的数据目录，反向代理不得通过静态文件路由暴露此目录。
+
+宝塔/nginx 默认可能在请求到达 Go 服务前拒绝大文件。可在站点的反代配置中将 `client_max_body_size` 设为 `512m`，或设为与 `max_file_bytes` 对应的值。要让请求正文直接流入 Go 服务，可在反代 `location` 中设置 `proxy_request_buffering off;`，并保留 `proxy_http_version 1.1;`。
 
 ## 同 UID 规则
 

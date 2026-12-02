@@ -20,6 +20,7 @@ type Config struct {
 	MaxTaskTimeout  int    `json:"max_task_timeout"`  // 调用方可指定的最大秒数
 	Heartbeat       int    `json:"heartbeat"`         // 服务器发 ping 的间隔秒数
 	MaxMessageBytes int64  `json:"max_message_bytes"` // 单条消息上限
+	MaxFileBytes    int64  `json:"max_file_bytes"`    // 单个文件上传上限
 	ViolationLimit  int    `json:"violation_limit"`   // 窗口内违规几次拉黑
 	ViolationWindow int    `json:"violation_window"`  // 违规计数窗口（分钟）
 	BanMinutes      int    `json:"ban_minutes"`       // 自动拉黑时长（分钟），0=永久
@@ -35,6 +36,7 @@ func defaultConfig() Config {
 		MaxTaskTimeout:  120,
 		Heartbeat:       30,
 		MaxMessageBytes: 64 << 10,
+		MaxFileBytes:    512 << 20,
 		ViolationLimit:  3,
 		ViolationWindow: 10,
 		BanMinutes:      0,
@@ -88,6 +90,9 @@ func (c *Config) fill() {
 	}
 	if c.MaxMessageBytes <= 0 {
 		c.MaxMessageBytes = d.MaxMessageBytes
+	}
+	if c.MaxFileBytes <= 0 {
+		c.MaxFileBytes = d.MaxFileBytes
 	}
 	if c.ViolationLimit <= 0 {
 		c.ViolationLimit = d.ViolationLimit

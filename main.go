@@ -42,6 +42,7 @@ func main() {
 	}
 
 	s := newServer(cfg, guard)
+	s.cleanupFileStorage(time.Now(), true)
 	srv := &http.Server{
 		Addr:              cfg.ListenAddr,
 		Handler:           s.mux,
@@ -56,9 +57,10 @@ func main() {
 		}
 	}()
 
-	sig := make(chan os.Signal, 1)
-	signal.Notify(sig, syscall.SIGINT, syscall.SIGTERM)
-	<-sig
+	runCtx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	go s.expireFiles(runCtx)
+	<-runCtx.Done()
+	stop()
 	logger.Info("正在停止")
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()

@@ -36,6 +36,8 @@ func newServer(cfg Config, guard *Guard) *Server {
 	s.mux.HandleFunc("GET /ws", s.handleWS)
 	s.mux.HandleFunc("POST /api/v1/task", s.handleTask)
 	s.mux.HandleFunc("GET /api/v1/clients", s.handleClients)
+	s.mux.HandleFunc("POST /api/v1/files", s.handleFileUpload)
+	s.mux.HandleFunc("GET /api/v1/files/{id}", s.handleFileDownload)
 	s.registerPanel()
 	return s
 }
